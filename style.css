@@ -43,3 +43,10 @@
 .wf-cl-tip{font-size:12px;color:var(--wf-sub);margin:0 0 12px}
 .wf-toast{position:fixed;left:50%;top:14px;transform:translate(-50%,-20px);opacity:0;z-index:100002;background:rgba(38,40,45,.92);color:#fff;padding:8px 14px;border-radius:12px;font-size:13px;transition:.25s;max-width:88vw}
 .wf-toast.show{transform:translate(-50%,0);opacity:1}
+/* v1.1 勾选列表 */
+.wf-picks{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto;margin:6px 0 8px}
+.wf-pick{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--wf-line);border-radius:12px;background:var(--wf-card);cursor:pointer;font-size:14px;-webkit-tap-highlight-color:transparent;word-break:break-all}
+.wf-pick.on{border-color:var(--wf-dark);background:#f7f8fa}
+.wf-ck{width:18px;height:18px;flex:none;border-radius:6px;border:1.5px solid #b9bdc4;display:grid;place-items:center;background:#fff}
+.wf-pick.on .wf-ck{background:var(--wf-dark);border-color:var(--wf-dark)}
+.wf-pick.on .wf-ck::after{content:"";width:8px;height:4px;border:2px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}

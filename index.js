@@ -1,9 +1,12 @@
 // 角色世界书 · SillyTavern / TauriTavern 前端扩展
 // 每个角色（群聊按群）严格拥有自己的一套全局世界书；切换角色时整套替换，不在这套里的全部关闭。
 const MODULE = 'wbfollow';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const NAME = '角色世界书';
 const CHANGELOG = [
+    '全自动：点开角色就自动换成它的世界书，不用再手动开关',
+    '新角色第一次打开时，自动找名字和角色对得上的世界书并开启（比如角色卡导入时带的世界书）',
+    '设置面板里可以直接勾选「这个角色用哪些世界书」，勾完立刻生效并记住',
     '「世界书跟随」改名为「角色世界书」，开场白功能拆成了单独的扩展「开场白切换」',
     '每个角色一套自己的全局世界书，严格分开，不会再串到别的角色',
     '切换角色时整套替换：只开这个角色的世界书，其它的全部关掉',
@@ -105,6 +108,25 @@ function charInfo() {
     return { key: ch.avatar, name: ch.name || ch.data?.name || ch.avatar, own: own ? [own] : [], ch };
 }
 
+/* ---------------- 自动匹配 ---------------- */
+const norm = x => String(x || '').replace(/\.(json|png)$/i, '').replace(/[\s_\-·・.。,，、()（）\[\]【】「」《》<>'"“”‘’!！?？~～|/\\:：;；]+/g, '').toLowerCase();
+function autoBooks(info) {
+    if (!info || info.key.startsWith('group:')) return [];
+    const names = worldNames();
+    const keys = new Set();
+    [info.name, info.ch?.data?.name, String(info.key || '').replace(/\.png$/i, '')].forEach(n => { const k = norm(n); if (k.length >= 2) keys.add(k); });
+    const own = new Set(info.own);
+    let extra = [];
+    try { const cl = (wiMod && wiMod.world_info && wiMod.world_info.charLore) || []; const f = String(info.key || '').replace(/\.[^.]+$/, ''); const hit = cl.find(x => x && x.name === f); if (hit && Array.isArray(hit.extraBooks)) extra = hit.extraBooks; } catch (e) { /* ignore */ }
+    const out = names.filter(b => {
+        if (own.has(b) || extra.includes(b)) return false; // 角色卡自带/附加的本来就生效
+        const nb = norm(b); if (nb.length < 2) return false;
+        for (const k of keys) { if (nb === k || nb.includes(k) || (nb.length >= 2 && k.includes(nb) && nb.length >= Math.min(4, k.length))) return true; }
+        return false;
+    });
+    return out;
+}
+
 /* ---------------- 跟随逻辑 ---------------- */
 let appliedKey = null;
 let seq = 0;
@@ -118,15 +140,19 @@ async function onChatChanged() {
     if (!info) return;
     if (!s.enabled) { appliedKey = info.key; renderPanel(); return; }
     let rec = s.map[info.key];
-    const isNew = !rec;
-    if (!rec) { rec = s.map[info.key] = { name: info.name, books: [], t: Date.now() }; }
+    // 没设置过（或旧版自动建的空记录）：自动找名字对得上的世界书
+    if (!rec || (!rec.user && !rec.books.length)) {
+        const auto = autoBooks(info);
+        rec = s.map[info.key] = { name: info.name, books: auto, auto: true, t: Date.now() };
+    }
+    const isNew = !rec.user && !rec.books.length;
     rec.name = info.name;
     save();
     const target = rec.books.filter(b => worldNames().includes(b));
     if (!same(currentGlobal(), target)) {
         await applyGlobal(target);
         if (!same(currentGlobal(), target)) await applyGlobal(target); // 再确认一次
-        if (s.toast) toast(target.length ? `「${info.name}」的世界书：${target.join('、')}` : (isNew ? `「${info.name}」还没有自己的世界书，已全部关闭；现在开启的会只记给它` : `「${info.name}」不开启全局世界书，已全部关闭`));
+        if (s.toast) toast(target.length ? `${rec.auto && !rec.user ? '已自动匹配' : ''}「${info.name}」的世界书：${target.join('、')}` : (isNew ? `「${info.name}」还没有自己的世界书，已全部关闭；现在开启的会只记给它` : `「${info.name}」不开启全局世界书，已全部关闭`));
     }
     if (my !== seq || charInfo()?.key !== info.key) return; // 切换途中又换了角色
     appliedKey = info.key;
@@ -141,7 +167,7 @@ function captureIfChanged() {
     const cur = currentGlobal();
     const rec = s.map[info.key];
     if (rec && same(rec.books, cur)) return;
-    s.map[info.key] = { name: info.name, books: cur, t: Date.now() };
+    s.map[info.key] = { name: info.name, books: cur, user: true, t: Date.now() };
     save();
     renderPanel();
 }
@@ -170,8 +196,22 @@ function addSettingsPanel() {
         }
         if (!info) return toast('先打开一个角色聊天', 'warning');
         await loadWI();
-        if (act === 'save') { s.map[info.key] = { name: info.name, books: currentGlobal(), t: Date.now() }; appliedKey = info.key; save(); toast(`已保存为「${info.name}」的世界书`, 'success'); }
-        if (act === 'clear') { s.map[info.key] = { name: info.name, books: [], t: Date.now() }; save(); await applyGlobal([]); appliedKey = info.key; toast(`「${info.name}」的世界书已清空并全部关闭`, 'info'); }
+        if (act === 'pick') {
+            const b = t.dataset.book; const rec = s.map[info.key] || { name: info.name, books: [] };
+            const books = rec.books.includes(b) ? rec.books.filter(x => x !== b) : rec.books.concat([b]);
+            s.map[info.key] = { name: info.name, books, user: true, t: Date.now() }; save();
+            if (s.enabled) { await applyGlobal(books); appliedKey = info.key; }
+            renderPanel(); return;
+        }
+        if (act === 'auto') {
+            const books = autoBooks(info);
+            s.map[info.key] = { name: info.name, books, user: true, t: Date.now() }; save();
+            if (s.enabled) { await applyGlobal(books); appliedKey = info.key; }
+            toast(books.length ? `已匹配：${books.join('、')}` : '没有找到名字对得上的世界书，请在下面勾选', books.length ? 'success' : 'warning');
+            renderPanel(); return;
+        }
+        if (act === 'save') { s.map[info.key] = { name: info.name, books: currentGlobal(), user: true, t: Date.now() }; appliedKey = info.key; save(); toast(`已保存为「${info.name}」的世界书`, 'success'); }
+        if (act === 'clear') { s.map[info.key] = { name: info.name, books: [], user: true, t: Date.now() }; save(); await applyGlobal([]); appliedKey = info.key; toast(`「${info.name}」的世界书已清空并全部关闭`, 'info'); }
         renderPanel();
     });
     renderPanel();
@@ -192,7 +232,10 @@ function renderPanel() {
         <div class="wf-lab">它的全局世界书 · ${rec ? rec.books.length : 0} 本</div>
         <div class="wf-chips">${rec && rec.books.length ? chips(rec.books) : '<span class="wf-empty">没有（全部关闭）</span>'}</div>
         ${info.own.length ? `<div class="wf-lab">角色卡自带（始终生效，不受影响）</div><div class="wf-chips">${chips(info.own)}</div>` : ''}
-        <div class="wf-tip">在这个角色的聊天里开/关全局世界书，会自动只记给「${esc(info.name)}」</div>
+        <div class="wf-lab">勾选它要用的世界书（点一下就生效，以后点开它会自动切换）</div>
+        <div class="wf-picks">${worldNames().filter(b => !info.own.includes(b)).map(b => { const on = rec && rec.books.includes(b); return `<div class="wf-pick ${on ? 'on' : ''}" data-act="pick" data-book="${esc(b)}"><span class="wf-ck"></span><span>${esc(b)}</span></div>`; }).join('') || '<span class="wf-empty">还没有任何世界书</span>'}</div>
+        <div class="wf-tip">在这个角色的聊天里开/关全局世界书，也会自动只记给「${esc(info.name)}」</div>
+        ${isGroup ? '' : '<div class="wf-btns"><button type="button" class="wf-btn" data-act="auto">按名字自动匹配</button></div>'}
         <div class="wf-btns"><button type="button" class="wf-btn dark" data-act="save">把当前开启的存给它</button><button type="button" class="wf-btn" data-act="clear" ${rec && rec.books.length ? '' : 'disabled'}>清空</button></div>` : '<div class="wf-tip">打开一个角色聊天后显示它的世界书</div>'}
       </div>
       ${sw('toast', s.toast, '切换时提示', '小提示「某某的世界书：…」')}
