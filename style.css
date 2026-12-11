@@ -54,3 +54,15 @@
 .wf-pop{max-width:420px}
 .wf-pop-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:16px}
 .wf-pop-h .wf-btn{height:34px}
+/* v1.3 条目 */
+.wf-pn{flex:1;min-width:0}
+.wf-eb{flex:none;height:28px;padding:0 10px;border-radius:9px;border:1px solid var(--wf-line);background:#fff;color:var(--wf-text);font-size:12.5px!important}
+.wf-own{cursor:default}
+.wf-ents{margin:-2px 0 4px 18px;padding:8px;border-left:2px solid var(--wf-line);display:flex;flex-direction:column;gap:5px}
+.wf-ebar{display:flex;gap:6px;margin-bottom:2px}
+.wf-ent{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:10px;background:#fff;border:1px solid var(--wf-line);font-size:13px;cursor:pointer;word-break:break-all;color:var(--wf-sub)}
+.wf-ent.on{color:var(--wf-text)}
+.wf-ent .wf-ck{width:16px;height:16px;border-radius:5px}
+.wf-ent.on .wf-ck{background:var(--wf-dark);border-color:var(--wf-dark)}
+.wf-ent.on .wf-ck::after{content:"";width:7px;height:3.5px;border:2px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+.wf-picks{max-height:420px}

@@ -1,9 +1,11 @@
 // 角色世界书 · SillyTavern / TauriTavern 前端扩展
 // 每个角色（群聊按群）严格拥有自己的一套全局世界书；切换角色时整套替换，不在这套里的全部关闭。
 const MODULE = 'wbfollow';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const NAME = '角色世界书';
 const CHANGELOG = [
+    '每本世界书可以展开「条目」，按角色单独勾选哪些条目开、哪些关；切换角色时自动跟着换',
+    '一个角色可以同时勾选多本世界书（角色卡自带的那本也能选条目）',
     '魔法棒菜单里加了「角色世界书」，每个角色（包括老角色）都能直接点开勾选它的世界书',
     '全自动：点开角色就自动换成它的世界书，不用再手动开关',
     '新角色第一次打开时，自动找名字和角色对得上的世界书并开启（比如角色卡导入时带的世界书）',
@@ -128,6 +130,46 @@ function autoBooks(info) {
     return out;
 }
 
+/* ---------------- 条目（按角色开关） ---------------- */
+const loadBook = async n => { try { const c = ctx(); if (c.loadWorldInfo) return await c.loadWorldInfo(n); if (wiMod?.loadWorldInfo) return await wiMod.loadWorldInfo(n); } catch (e) { console.warn('[角色世界书] 读取失败', n, e); } return null; };
+const saveBook = async (n, d) => { try { const c = ctx(); if (c.saveWorldInfo) return await c.saveWorldInfo(n, d, true); if (wiMod?.saveWorldInfo) return await wiMod.saveWorldInfo(n, d, true); } catch (e) { console.warn('[角色世界书] 保存失败', n, e); } };
+const offOf = (rec, book) => (rec && rec.off && Array.isArray(rec.off[book])) ? rec.off[book] : [];
+let hasEntryEvent = false;
+function filterEntries(ev) {
+    try {
+        const s = S(); if (!s.enabled) return;
+        const info = charInfo(); if (!info) return;
+        const rec = s.map[info.key]; if (!rec || !rec.off) return;
+        ['globalLore', 'characterLore', 'chatLore', 'personaLore'].forEach(k => {
+            const arr = ev && ev[k]; if (!Array.isArray(arr)) return;
+            for (let i = arr.length - 1; i >= 0; i--) { const e = arr[i]; if (e && offOf(rec, e.world).includes(String(e.uid))) arr.splice(i, 1); }
+        });
+    } catch (e) { console.warn('[角色世界书] 条目过滤出错', e); }
+}
+// 旧版酒馆没有条目事件时：直接改世界书里条目的开关（只动本扩展关过的条目）
+async function applyEntriesToFiles(info, rec) {
+    if (hasEntryEvent || !info) return;
+    const s = S(); if (!s.touched) s.touched = {};
+    const books = [...new Set([...(rec?.books || []), ...info.own])];
+    const all = new Set([...books, ...Object.keys(s.touched)]);
+    for (const b of all) {
+        const off = books.includes(b) ? offOf(rec, b) : [];
+        const tch = new Set(s.touched[b] || []);
+        if (!off.length && !tch.size) continue;
+        const d = await loadBook(b); if (!d || !d.entries) continue;
+        let changed = false;
+        Object.values(d.entries).forEach(e => {
+            const u = String(e.uid);
+            if (off.includes(u)) { if (!e.disable) { e.disable = true; changed = true; } tch.add(u); }
+            else if (tch.has(u)) { if (e.disable) { e.disable = false; changed = true; } tch.delete(u); }
+        });
+        s.touched[b] = [...tch];
+        if (changed) await saveBook(b, d);
+    }
+    save();
+}
+const openBooks = new Set();
+
 /* ---------------- 跟随逻辑 ---------------- */
 let appliedKey = null;
 let seq = 0;
@@ -156,6 +198,7 @@ async function onChatChanged() {
         if (s.toast) toast(target.length ? `${rec.auto && !rec.user ? '已自动匹配' : ''}「${info.name}」的世界书：${target.join('、')}` : (isNew ? `「${info.name}」还没有自己的世界书，已全部关闭；现在开启的会只记给它` : `「${info.name}」不开启全局世界书，已全部关闭`));
     }
     if (my !== seq || charInfo()?.key !== info.key) return; // 切换途中又换了角色
+    await applyEntriesToFiles(info, rec);
     appliedKey = info.key;
     renderPanel();
 }
@@ -168,7 +211,7 @@ function captureIfChanged() {
     const cur = currentGlobal();
     const rec = s.map[info.key];
     if (rec && same(rec.books, cur)) return;
-    s.map[info.key] = { name: info.name, books: cur, user: true, t: Date.now() };
+    s.map[info.key] = { name: info.name, books: cur, off: rec?.off || {}, user: true, t: Date.now() };
     save();
     renderPanel();
 }
@@ -203,13 +246,34 @@ async function panelClick(e) {
         if (act === 'pick') {
             const b = t.dataset.book; const rec = s.map[info.key] || { name: info.name, books: [] };
             const books = rec.books.includes(b) ? rec.books.filter(x => x !== b) : rec.books.concat([b]);
-            s.map[info.key] = { name: info.name, books, user: true, t: Date.now() }; save();
+            s.map[info.key] = { name: info.name, books, off: rec.off || {}, user: true, t: Date.now() }; save();
             if (s.enabled) { await applyGlobal(books); appliedKey = info.key; }
+            renderPanel(); return;
+        }
+        if (act === 'expand') {
+            const b = t.dataset.book; const k = info.key + '\u0001' + b;
+            if (openBooks.has(k)) openBooks.delete(k); else { openBooks.add(k); entryCache.delete(b); }
+            renderPanel(); return;
+        }
+        if (act === 'entry') {
+            const b = t.dataset.book, u = String(t.dataset.uid);
+            const rec = s.map[info.key] || (s.map[info.key] = { name: info.name, books: [], user: true, t: Date.now() });
+            rec.off = rec.off || {}; const off = new Set(offOf(rec, b));
+            if (off.has(u)) off.delete(u); else off.add(u);
+            rec.off[b] = [...off]; rec.user = true; save();
+            if (s.enabled) await applyEntriesToFiles(info, rec);
+            renderPanel(); return;
+        }
+        if (act === 'eall' || act === 'enone') {
+            const b = t.dataset.book; const list = entryCache.get(b) || [];
+            const rec = s.map[info.key] || (s.map[info.key] = { name: info.name, books: [], user: true, t: Date.now() });
+            rec.off = rec.off || {}; rec.off[b] = act === 'eall' ? [] : list.map(e => e.uid); rec.user = true; save();
+            if (s.enabled) await applyEntriesToFiles(info, rec);
             renderPanel(); return;
         }
         if (act === 'auto') {
             const books = autoBooks(info);
-            s.map[info.key] = { name: info.name, books, user: true, t: Date.now() }; save();
+            s.map[info.key] = { name: info.name, books, off: s.map[info.key]?.off || {}, user: true, t: Date.now() }; save();
             if (s.enabled) { await applyGlobal(books); appliedKey = info.key; }
             toast(books.length ? `已匹配：${books.join('、')}` : '没有找到名字对得上的世界书，请在下面勾选', books.length ? 'success' : 'warning');
             renderPanel(); return;
@@ -245,6 +309,25 @@ function openPopup() {
     requestAnimationFrame(() => o.classList.add('open'));
     loadWI().then(renderPanel);
 }
+const entryCache = new Map();
+function entryBtn(info, rec, b) {
+    const open = openBooks.has(info.key + '\u0001' + b); const n = offOf(rec, b).length;
+    return `<button type="button" class="wf-eb" data-act="expand" data-book="${esc(b)}">条目${n ? ` · 关${n}` : ''} ${open ? '▴' : '▾'}</button>`;
+}
+function entryList(info, rec, b) {
+    if (!openBooks.has(info.key + '\u0001' + b)) return '';
+    const list = entryCache.get(b);
+    if (!list) {
+        loadBook(b).then(d => {
+            const arr = d && d.entries ? Object.values(d.entries).map(e => ({ uid: String(e.uid), name: String(e.comment || (Array.isArray(e.key) ? e.key.join('、') : '') || ('条目 ' + e.uid)).slice(0, 60), dis: !!e.disable, order: Number(e.displayIndex ?? e.order ?? 0) })) : [];
+            arr.sort((x, y) => x.order - y.order);
+            entryCache.set(b, arr); renderPanel();
+        });
+        return '<div class="wf-ents"><span class="wf-empty">读取条目中…</span></div>';
+    }
+    const off = offOf(rec, b);
+    return `<div class="wf-ents"><div class="wf-ebar"><button type="button" class="wf-eb" data-act="eall" data-book="${esc(b)}">全开</button><button type="button" class="wf-eb" data-act="enone" data-book="${esc(b)}">全关</button></div>${list.length ? list.map(e => `<div class="wf-ent ${off.includes(e.uid) ? '' : 'on'}" data-act="entry" data-book="${esc(b)}" data-uid="${esc(e.uid)}"><span class="wf-ck"></span><span>${esc(e.name)}</span></div>`).join('') : '<span class="wf-empty">这本没有条目</span>'}</div>`;
+}
 const sw = (act, on, label, sub) => `<div class="wf-row" data-act="${act}"><div><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</div><span class="wf-sw ${on ? 'on' : ''}"><i></i></span></div>`;
 function renderPanel() {
     document.querySelectorAll('#wf-settings .wf-panel, .wf-pop-panel').forEach(renderInto);
@@ -264,7 +347,8 @@ function renderInto(p) {
         <div class="wf-chips">${rec && rec.books.length ? chips(rec.books) : '<span class="wf-empty">没有（全部关闭）</span>'}</div>
         ${info.own.length ? `<div class="wf-lab">角色卡自带（始终生效，不受影响）</div><div class="wf-chips">${chips(info.own)}</div>` : ''}
         <div class="wf-lab">勾选它要用的世界书（点一下就生效，以后点开它会自动切换）</div>
-        <div class="wf-picks">${worldNames().filter(b => !info.own.includes(b)).map(b => { const on = rec && rec.books.includes(b); return `<div class="wf-pick ${on ? 'on' : ''}" data-act="pick" data-book="${esc(b)}"><span class="wf-ck"></span><span>${esc(b)}</span></div>`; }).join('') || '<span class="wf-empty">还没有任何世界书</span>'}</div>
+        <div class="wf-picks">${worldNames().filter(b => !info.own.includes(b)).map(b => { const on = rec && rec.books.includes(b); return `<div class="wf-pick ${on ? 'on' : ''}" data-act="pick" data-book="${esc(b)}"><span class="wf-ck"></span><span class="wf-pn">${esc(b)}</span>${on ? entryBtn(info, rec, b) : ''}</div>${on ? entryList(info, rec, b) : ''}`; }).join('') || '<span class="wf-empty">还没有任何世界书</span>'}</div>
+        ${info.own.length ? `<div class="wf-lab">角色卡自带的世界书 · 条目</div><div class="wf-picks">${info.own.map(b => `<div class="wf-pick on wf-own"><span class="wf-pn">${esc(b)}</span>${entryBtn(info, rec, b)}</div>${entryList(info, rec, b)}`).join('')}</div>` : ''}
         <div class="wf-tip">在这个角色的聊天里开/关全局世界书，也会自动只记给「${esc(info.name)}」</div>
         ${isGroup ? '' : '<div class="wf-btns"><button type="button" class="wf-btn" data-act="auto">按名字自动匹配</button></div>'}
         <div class="wf-btns"><button type="button" class="wf-btn dark" data-act="save">把当前开启的存给它</button><button type="button" class="wf-btn" data-act="clear" ${rec && rec.books.length ? '' : 'disabled'}>清空</button></div>` : '<div class="wf-tip">打开一个角色聊天后显示它的世界书</div>'}
@@ -306,6 +390,7 @@ async function init() {
         on(E?.APP_READY, addSettingsPanel);
         on(E?.CHAT_CHANGED || 'chat_id_changed', onChatChanged);
         on(E?.WORLDINFO_SETTINGS_UPDATED, () => setTimeout(captureIfChanged, 50));
+        if (E?.WORLDINFO_ENTRIES_LOADED) { hasEntryEvent = true; on(E.WORLDINFO_ENTRIES_LOADED, filterEntries); }
     } catch (e) { /* ignore */ }
     document.addEventListener('change', e => { if (e.target && e.target.id === 'world_info') setTimeout(captureIfChanged, 80); }, true);
     if (window.jQuery) window.jQuery(document).on('change', '#world_info', () => setTimeout(captureIfChanged, 80));
