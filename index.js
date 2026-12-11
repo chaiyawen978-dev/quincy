@@ -1,9 +1,10 @@
 // 角色世界书 · SillyTavern / TauriTavern 前端扩展
 // 每个角色（群聊按群）严格拥有自己的一套全局世界书；切换角色时整套替换，不在这套里的全部关闭。
 const MODULE = 'wbfollow';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const NAME = '角色世界书';
 const CHANGELOG = [
+    '魔法棒菜单里加了「角色世界书」，每个角色（包括老角色）都能直接点开勾选它的世界书',
     '全自动：点开角色就自动换成它的世界书，不用再手动开关',
     '新角色第一次打开时，自动找名字和角色对得上的世界书并开启（比如角色卡导入时带的世界书）',
     '设置面板里可以直接勾选「这个角色用哪些世界书」，勾完立刻生效并记住',
@@ -185,7 +186,10 @@ function addSettingsPanel() {
   </div>
 </div>`);
     host.appendChild(html);
-    html.querySelector('.wf-panel').addEventListener('click', async e => {
+    html.querySelector('.wf-panel').addEventListener('click', panelClick);
+    renderPanel();
+}
+async function panelClick(e) {
         const s = S(); const info = charInfo();
         const t = e.target.closest('[data-act]'); if (!t) return;
         const act = t.dataset.act;
@@ -213,12 +217,39 @@ function addSettingsPanel() {
         if (act === 'save') { s.map[info.key] = { name: info.name, books: currentGlobal(), user: true, t: Date.now() }; appliedKey = info.key; save(); toast(`已保存为「${info.name}」的世界书`, 'success'); }
         if (act === 'clear') { s.map[info.key] = { name: info.name, books: [], user: true, t: Date.now() }; save(); await applyGlobal([]); appliedKey = info.key; toast(`「${info.name}」的世界书已清空并全部关闭`, 'info'); }
         renderPanel();
-    });
-    renderPanel();
+}
+
+/* ---------------- 魔法棒菜单入口 ---------------- */
+function addWandButton() {
+    if (document.getElementById('wf-wand')) return;
+    const menu = document.getElementById('extensionsMenu'); if (!menu) return;
+    const b = el(`<div id="wf-wand" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="${NAME}"><div class="fa-fw fa-solid fa-book-bookmark extensionsMenuExtensionButton"></div><span>${NAME}</span></div>`);
+    b.addEventListener('click', openPopup);
+    menu.appendChild(b);
+}
+function openPopup() {
+    try { document.getElementById('extensionsMenu')?.style && (document.getElementById('extensionsMenu').style.display = 'none'); } catch (e) { /* ignore */ }
+    document.querySelector('.wf-pop-overlay')?.remove();
+    const o = el(`
+<div class="wf-root wf-cl-overlay wf-pop-overlay">
+  <div class="wf-cl wf-pop">
+    <div class="wf-pop-h"><b>${NAME}</b><button type="button" class="wf-btn wf-pop-x">关闭</button></div>
+    <div class="wf-panel wf-pop-panel"></div>
+  </div>
+</div>`);
+    const close = () => { o.classList.remove('open'); setTimeout(() => o.remove(), 220); };
+    o.querySelector('.wf-pop-x').addEventListener('click', close);
+    o.addEventListener('click', e => { if (e.target === o) close(); });
+    o.querySelector('.wf-pop-panel').addEventListener('click', panelClick);
+    document.body.appendChild(o);
+    requestAnimationFrame(() => o.classList.add('open'));
+    loadWI().then(renderPanel);
 }
 const sw = (act, on, label, sub) => `<div class="wf-row" data-act="${act}"><div><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</div><span class="wf-sw ${on ? 'on' : ''}"><i></i></span></div>`;
 function renderPanel() {
-    const p = document.querySelector('#wf-settings .wf-panel'); if (!p) return;
+    document.querySelectorAll('#wf-settings .wf-panel, .wf-pop-panel').forEach(renderInto);
+}
+function renderInto(p) {
     const s = S(); const info = charInfo();
     const rec = info ? s.map[info.key] : null;
     const chips = arr => arr.map(b => `<span class="wf-chip">${ICON.book}${esc(b)}</span>`).join('');
@@ -268,6 +299,7 @@ async function init() {
     S();
     await loadWI();
     addSettingsPanel();
+    addWandButton();
     try {
         const { eventSource, eventTypes: E } = ctx();
         const on = (t, f) => { if (eventSource && t) eventSource.on(t, f); };
@@ -279,9 +311,9 @@ async function init() {
     if (window.jQuery) window.jQuery(document).on('change', '#world_info', () => setTimeout(captureIfChanged, 80));
     setInterval(captureIfChanged, 2500);
     let tries = 0;
-    const t = setInterval(() => { addSettingsPanel(); if (document.getElementById('wf-settings') || ++tries > 30) clearInterval(t); }, 1000);
+    const t = setInterval(() => { addSettingsPanel(); addWandButton(); if ((document.getElementById('wf-settings') && document.getElementById('wf-wand')) || ++tries > 60) clearInterval(t); }, 1000);
     if (charInfo()) onChatChanged();
     setTimeout(showChangelog, 1500);
-    window.CharWorldbook = { version: VERSION, refresh: onChatChanged };
+    window.CharWorldbook = { version: VERSION, refresh: onChatChanged, open: openPopup };
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

@@ -50,3 +50,7 @@
 .wf-ck{width:18px;height:18px;flex:none;border-radius:6px;border:1.5px solid #b9bdc4;display:grid;place-items:center;background:#fff}
 .wf-pick.on .wf-ck{background:var(--wf-dark);border-color:var(--wf-dark)}
 .wf-pick.on .wf-ck::after{content:"";width:8px;height:4px;border:2px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+/* v1.2 魔法棒弹窗 */
+.wf-pop{max-width:420px}
+.wf-pop-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:16px}
+.wf-pop-h .wf-btn{height:34px}
