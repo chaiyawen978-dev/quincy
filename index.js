@@ -1,9 +1,10 @@
 // 角色世界书 · SillyTavern / TauriTavern 前端扩展
 // 每个角色（群聊按群）严格拥有自己的一套全局世界书；切换角色时整套替换，不在这套里的全部关闭。
 const MODULE = 'wbfollow';
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const NAME = '角色世界书';
 const CHANGELOG = [
+    '每个条目右边加了「看」，点开直接看这条的关键词和完整内容，再点收起',
     '点条目不会再跳回顶上，原地勾选',
     '魔法棒里的「角色世界书」变成悬浮窗：按住顶栏拖动，右下角拖着调大小，「放大」一键全屏',
     '每本世界书可以展开「条目」，按角色单独勾选哪些条目开、哪些关；切换角色时自动跟着换',
@@ -257,6 +258,13 @@ async function panelClick(e) {
             if (openBooks.has(k)) openBooks.delete(k); else { openBooks.add(k); entryCache.delete(b); }
             renderPanel(); return;
         }
+        if (act === 'peek') {
+            const b = t.dataset.book, u = String(t.dataset.uid), k = b + '\u0001' + u;
+            const open = !peekOpen.has(k); if (open) peekOpen.add(k); else peekOpen.delete(k);
+            document.querySelectorAll('.wf-peek').forEach(x => { if (x.dataset.book === b && String(x.dataset.uid) === u) x.hidden = !open; });
+            document.querySelectorAll('.wf-peek-b').forEach(x => { if (x.dataset.book === b && String(x.dataset.uid) === u) x.textContent = open ? '收起' : '看'; });
+            return;
+        }
         if (act === 'entry') {
             const b = t.dataset.book, u = String(t.dataset.uid);
             const rec = s.map[info.key] || (s.map[info.key] = { name: info.name, books: [], user: true, t: Date.now() });
@@ -333,6 +341,7 @@ function openPopup() {
     loadWI().then(renderPanel);
 }
 const entryCache = new Map();
+const peekOpen = new Set();
 function entryBtn(info, rec, b) {
     const open = openBooks.has(info.key + '\u0001' + b); const n = offOf(rec, b).length;
     return `<button type="button" class="wf-eb" data-act="expand" data-book="${esc(b)}">条目${n ? ` · 关${n}` : ''} ${open ? '▴' : '▾'}</button>`;
@@ -342,14 +351,14 @@ function entryList(info, rec, b) {
     const list = entryCache.get(b);
     if (!list) {
         loadBook(b).then(d => {
-            const arr = d && d.entries ? Object.values(d.entries).map(e => ({ uid: String(e.uid), name: String(e.comment || (Array.isArray(e.key) ? e.key.join('、') : '') || ('条目 ' + e.uid)).slice(0, 60), dis: !!e.disable, order: Number(e.displayIndex ?? e.order ?? 0) })) : [];
+            const arr = d && d.entries ? Object.values(d.entries).map(e => ({ uid: String(e.uid), name: String(e.comment || (Array.isArray(e.key) ? e.key.join('、') : '') || ('条目 ' + e.uid)).slice(0, 60), keys: Array.isArray(e.key) ? e.key.join('、') : String(e.key || ''), body: String(e.content || ''), always: !!e.constant, dis: !!e.disable, order: Number(e.displayIndex ?? e.order ?? 0) })) : [];
             arr.sort((x, y) => x.order - y.order);
             entryCache.set(b, arr); renderPanel();
         });
         return '<div class="wf-ents"><span class="wf-empty">读取条目中…</span></div>';
     }
     const off = offOf(rec, b);
-    return `<div class="wf-ents"><div class="wf-ebar"><button type="button" class="wf-eb" data-act="eall" data-book="${esc(b)}">全开</button><button type="button" class="wf-eb" data-act="enone" data-book="${esc(b)}">全关</button></div>${list.length ? list.map(e => `<div class="wf-ent ${off.includes(e.uid) ? '' : 'on'}" data-act="entry" data-book="${esc(b)}" data-uid="${esc(e.uid)}"><span class="wf-ck"></span><span>${esc(e.name)}</span></div>`).join('') : '<span class="wf-empty">这本没有条目</span>'}</div>`;
+    return `<div class="wf-ents"><div class="wf-ebar"><button type="button" class="wf-eb" data-act="eall" data-book="${esc(b)}">全开</button><button type="button" class="wf-eb" data-act="enone" data-book="${esc(b)}">全关</button></div>${list.length ? list.map(e => { const pk = peekOpen.has(b + '\u0001' + e.uid); return `<div class="wf-ent ${off.includes(e.uid) ? '' : 'on'}" data-act="entry" data-book="${esc(b)}" data-uid="${esc(e.uid)}"><span class="wf-ck"></span><span class="wf-pn">${esc(e.name)}</span><button type="button" class="wf-eb wf-peek-b" data-act="peek" data-book="${esc(b)}" data-uid="${esc(e.uid)}">${pk ? '收起' : '看'}</button></div><div class="wf-peek" data-book="${esc(b)}" data-uid="${esc(e.uid)}" ${pk ? '' : 'hidden'}><div class="wf-peek-k">${e.always ? '常驻（蓝灯）' : '关键词：' + esc(e.keys || '无')}${e.dis ? ' · 世界书里本身是关闭的' : ''}</div><div class="wf-peek-c">${esc(e.body) || '<span class="wf-empty">（没有内容）</span>'}</div></div>`; }).join('') : '<span class="wf-empty">这本没有条目</span>'}</div>`;
 }
 const sw = (act, on, label, sub) => `<div class="wf-row" data-act="${act}"><div><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</div><span class="wf-sw ${on ? 'on' : ''}"><i></i></span></div>`;
 function renderPanel() {

@@ -75,3 +75,9 @@
 .wf-pop-body{flex:1;overflow:auto;padding:12px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .wf-pop-body .wf-picks{max-height:none;overflow:visible}
 .wf-win-rs{position:absolute;right:0;bottom:0;width:34px;height:34px;touch-action:none;cursor:nwse-resize;background:linear-gradient(135deg,transparent 55%,#b9bdc4 55%,#b9bdc4 62%,transparent 62%,transparent 72%,#b9bdc4 72%,#b9bdc4 79%,transparent 79%)}
+/* v1.5 看条目内容 */
+.wf-peek-b{height:26px;padding:0 9px}
+.wf-peek{margin:-2px 0 2px;padding:10px 12px;border-radius:10px;background:#f7f8fa;border:1px dashed var(--wf-line);font-size:13px;line-height:1.6}
+.wf-peek[hidden]{display:none}
+.wf-peek-k{color:var(--wf-sub);font-size:12px;margin-bottom:6px;word-break:break-all}
+.wf-peek-c{white-space:pre-wrap;word-break:break-word;color:var(--wf-text);max-height:50vh;overflow:auto}
