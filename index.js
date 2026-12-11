@@ -1,9 +1,11 @@
 // 角色世界书 · SillyTavern / TauriTavern 前端扩展
 // 每个角色（群聊按群）严格拥有自己的一套全局世界书；切换角色时整套替换，不在这套里的全部关闭。
 const MODULE = 'wbfollow';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const NAME = '角色世界书';
 const CHANGELOG = [
+    '点条目不会再跳回顶上，原地勾选',
+    '魔法棒里的「角色世界书」变成悬浮窗：按住顶栏拖动，右下角拖着调大小，「放大」一键全屏',
     '每本世界书可以展开「条目」，按角色单独勾选哪些条目开、哪些关；切换角色时自动跟着换',
     '一个角色可以同时勾选多本世界书（角色卡自带的那本也能选条目）',
     '魔法棒菜单里加了「角色世界书」，每个角色（包括老角色）都能直接点开勾选它的世界书',
@@ -261,8 +263,10 @@ async function panelClick(e) {
             rec.off = rec.off || {}; const off = new Set(offOf(rec, b));
             if (off.has(u)) off.delete(u); else off.add(u);
             rec.off[b] = [...off]; rec.user = true; save();
+            document.querySelectorAll('.wf-ent').forEach(x => { if (x.dataset.book === b && String(x.dataset.uid) === u) x.classList.toggle('on', !off.has(u)); });
+            document.querySelectorAll('.wf-eb[data-act="expand"]').forEach(x => { if (x.dataset.book === b) { const n = off.size; x.textContent = `条目${n ? ` · 关${n}` : ''} ▴`; } });
             if (s.enabled) await applyEntriesToFiles(info, rec);
-            renderPanel(); return;
+            return;
         }
         if (act === 'eall' || act === 'enone') {
             const b = t.dataset.book; const list = entryCache.get(b) || [];
@@ -294,19 +298,38 @@ function addWandButton() {
 function openPopup() {
     try { document.getElementById('extensionsMenu')?.style && (document.getElementById('extensionsMenu').style.display = 'none'); } catch (e) { /* ignore */ }
     document.querySelector('.wf-pop-overlay')?.remove();
+    const st = S();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const g = Object.assign({ w: Math.min(380, vw - 24), h: Math.min(560, vh - 120) }, st.win || {});
+    g.w = Math.max(240, Math.min(g.w, vw)); g.h = Math.max(220, Math.min(g.h, vh));
+    if (g.x == null || g.y == null) { g.x = (vw - g.w) / 2; g.y = Math.max(40, (vh - g.h) / 2); }
+    g.x = Math.max(0, Math.min(g.x, vw - 60)); g.y = Math.max(0, Math.min(g.y, vh - 50));
     const o = el(`
-<div class="wf-root wf-cl-overlay wf-pop-overlay">
-  <div class="wf-cl wf-pop">
-    <div class="wf-pop-h"><b>${NAME}</b><button type="button" class="wf-btn wf-pop-x">关闭</button></div>
-    <div class="wf-panel wf-pop-panel"></div>
+<div class="wf-root wf-pop-overlay">
+  <div class="wf-win">
+    <div class="wf-win-h"><span class="wf-win-grip"></span><b>${NAME}</b><button type="button" class="wf-eb wf-win-max">放大</button><button type="button" class="wf-eb wf-win-x">关闭</button></div>
+    <div class="wf-pop-body"><div class="wf-panel wf-pop-panel"></div></div>
+    <div class="wf-win-rs" title="拖动调整大小"></div>
   </div>
 </div>`);
-    const close = () => { o.classList.remove('open'); setTimeout(() => o.remove(), 220); };
-    o.querySelector('.wf-pop-x').addEventListener('click', close);
-    o.addEventListener('click', e => { if (e.target === o) close(); });
+    const w = o.querySelector('.wf-win');
+    const place = () => { if (g.max) { w.style.cssText = 'left:0;top:0;width:100vw;height:100dvh;border-radius:0'; } else { w.style.cssText = `left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px`; } o.querySelector('.wf-win-max').textContent = g.max ? '还原' : '放大'; };
+    const keep = () => { st.win = { x: g.x, y: g.y, w: g.w, h: g.h, max: !!g.max }; save(); };
+    place();
+    const drag = (handle, fn) => handle.addEventListener('pointerdown', e => {
+        if (e.target.closest('button')) return;
+        e.preventDefault(); const sx = e.clientX, sy = e.clientY, g0 = { ...g };
+        try { handle.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ }
+        const mv = ev => { fn(ev.clientX - sx, ev.clientY - sy, g0); place(); };
+        const up = () => { handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); keep(); };
+        handle.addEventListener('pointermove', mv); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+    });
+    drag(o.querySelector('.wf-win-h'), (dx, dy, g0) => { if (g.max) return; g.x = Math.max(-g.w + 80, Math.min(g0.x + dx, window.innerWidth - 80)); g.y = Math.max(0, Math.min(g0.y + dy, window.innerHeight - 44)); });
+    drag(o.querySelector('.wf-win-rs'), (dx, dy, g0) => { if (g.max) return; g.w = Math.max(240, Math.min(g0.w + dx, window.innerWidth - g.x)); g.h = Math.max(200, Math.min(g0.h + dy, window.innerHeight - g.y)); });
+    o.querySelector('.wf-win-max').addEventListener('click', () => { g.max = !g.max; place(); keep(); });
+    o.querySelector('.wf-win-x').addEventListener('click', () => o.remove());
     o.querySelector('.wf-pop-panel').addEventListener('click', panelClick);
     document.body.appendChild(o);
-    requestAnimationFrame(() => o.classList.add('open'));
     loadWI().then(renderPanel);
 }
 const entryCache = new Map();
@@ -330,7 +353,14 @@ function entryList(info, rec, b) {
 }
 const sw = (act, on, label, sub) => `<div class="wf-row" data-act="${act}"><div><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</div><span class="wf-sw ${on ? 'on' : ''}"><i></i></span></div>`;
 function renderPanel() {
-    document.querySelectorAll('#wf-settings .wf-panel, .wf-pop-panel').forEach(renderInto);
+    document.querySelectorAll('#wf-settings .wf-panel, .wf-pop-panel').forEach(p => {
+        const outer = [p.closest('.wf-pop-body'), p.closest('.inline-drawer-content'), document.getElementById('extensions_settings2')?.closest('.drawer-content'), document.scrollingElement].filter(Boolean);
+        const saved = outer.map(x => x.scrollTop);
+        const inner = [...p.querySelectorAll('.wf-picks')].map(x => x.scrollTop);
+        renderInto(p);
+        outer.forEach((x, i) => { x.scrollTop = saved[i]; });
+        p.querySelectorAll('.wf-picks').forEach((x, i) => { if (inner[i] != null) x.scrollTop = inner[i]; });
+    });
 }
 function renderInto(p) {
     const s = S(); const info = charInfo();
