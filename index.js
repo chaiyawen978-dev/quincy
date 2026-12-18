@@ -1,9 +1,10 @@
 // 角色世界书 · SillyTavern / TauriTavern 前端扩展
 // 每个角色（群聊按群）严格拥有自己的一套全局世界书；切换角色时整套替换，不在这套里的全部关闭。
 const MODULE = 'wbfollow';
-const VERSION = '1.7.1';
+const VERSION = '1.7.2';
 const NAME = '角色世界书';
 const CHANGELOG = [
+    '1.7.2：「全开」修好了：点一下整本条目全部打开，存好才刷新，不会再被旧数据盖回去',
     '1.7.1：自动开回世界书时，开不上的不会一直反复切换',
     '1.7.0：绑定好的世界书会一直跟着角色：每次点进这个角色自动开上，被别的东西关掉也会自己开回来，不用再绑一次',
     '只有你亲手在酒馆世界书框里改，才会改这个角色的绑定',
@@ -317,8 +318,19 @@ async function panelClick(e) {
             const b = t.dataset.book; const list = entryCache.get(b) || [];
             const rec = s.map[info.key] || (s.map[info.key] = { name: info.name, books: [], user: true, t: Date.now() });
             rec.off = rec.off || {}; rec.off[b] = act === 'eall' ? [] : list.map(e => e.uid); rec.user = true; save();
-            if (act === 'eall') { const d = bookData.get(b); if (d && d.entries) { let ch = false; Object.values(d.entries).forEach(e => { if (e.disable) { e.disable = false; ch = true; } }); if (ch) queueSave(b, true); } }
-            if (s.enabled) await applyEntriesToFiles(info, rec);
+            if (act === 'eall') {
+                // 真的全开：世界书文件里关着的条目也打开，先存好再刷新，不让旧数据盖回去
+                let d = bookData.get(b);
+                if (!d) { d = await loadBook(b); if (d) { if (!d.entries) d.entries = {}; bookData.set(b, d); } }
+                if (d && d.entries) {
+                    Object.values(d.entries).forEach(e => { e.disable = false; });
+                    clearTimeout(saveTimers.get(b)); saveTimers.delete(b);
+                    await saveBook(b, d);
+                }
+                if (s.touched) delete s.touched[b];
+                save();
+                toast(`「${b}」的条目已全部打开`, 'success');
+            } else if (s.enabled) await applyEntriesToFiles(info, rec);
             renderPanel(); return;
         }
         if (act === 'auto') {
