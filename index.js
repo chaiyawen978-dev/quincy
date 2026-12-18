@@ -1,9 +1,13 @@
 // 角色世界书 · SillyTavern / TauriTavern 前端扩展
 // 每个角色（群聊按群）严格拥有自己的一套全局世界书；切换角色时整套替换，不在这套里的全部关闭。
 const MODULE = 'wbfollow';
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const NAME = '角色世界书';
 const CHANGELOG = [
+    '1.7.0：绑定好的世界书会一直跟着角色：每次点进这个角色自动开上，被别的东西关掉也会自己开回来，不用再绑一次',
+    '只有你亲手在酒馆世界书框里改，才会改这个角色的绑定',
+    '世界书列表上面加了搜索框，打名字就能找到',
+    '条目「全开」= 这本书的条目真的全部打开（连世界书里本来关着的也打开），「全关」= 这个角色这本全部不读',
     '条目改成酒馆原版的样子：每条一张卡片，标题、灯、位置、深度、开关、顺序、触发%，一眼看全',
     '灯可以直接点着换：🔵 蓝灯 = 常驻（每次都带上），🟢 绿灯 = 关键词触发（最近聊天里出现关键词才带上）',
     '位置可选：角色定义之前/之后、示例消息之前/之后、作者注释之前/之后、@D 按深度插入（选 @D 才能填深度）',
@@ -213,8 +217,10 @@ async function onChatChanged() {
     appliedKey = info.key;
     renderPanel();
 }
+let userTouch = 0;
 function captureIfChanged() {
     if (applying) return;
+    userTouch = Date.now();
     const s = S();
     if (!s.enabled) return;
     const info = charInfo();
@@ -225,6 +231,18 @@ function captureIfChanged() {
     s.map[info.key] = { name: info.name, books: cur, off: rec?.off || {}, user: true, t: Date.now() };
     save();
     renderPanel();
+}
+
+// 绑定要一直生效：被别的东西改掉就改回来；换了角色没跟上就再跟一次
+let busy = false;
+async function enforce() {
+    const s = S(); if (!s.enabled || busy || applying) return;
+    const info = charInfo(); if (!info) return;
+    if (info.key !== appliedKey) { busy = true; try { await onChatChanged(); } finally { busy = false; } return; }
+    if (Date.now() - userTouch < 3000) return;
+    const rec = s.map[info.key]; if (!rec) return;
+    const target = rec.books.filter(b => worldNames().includes(b));
+    if (!same(currentGlobal(), target)) await applyGlobal(target);
 }
 
 /* ---------------- 设置面板 ---------------- */
@@ -293,6 +311,7 @@ async function panelClick(e) {
             const b = t.dataset.book; const list = entryCache.get(b) || [];
             const rec = s.map[info.key] || (s.map[info.key] = { name: info.name, books: [], user: true, t: Date.now() });
             rec.off = rec.off || {}; rec.off[b] = act === 'eall' ? [] : list.map(e => e.uid); rec.user = true; save();
+            if (act === 'eall') { const d = bookData.get(b); if (d && d.entries) { let ch = false; Object.values(d.entries).forEach(e => { if (e.disable) { e.disable = false; ch = true; } }); if (ch) queueSave(b, true); } }
             if (s.enabled) await applyEntriesToFiles(info, rec);
             renderPanel(); return;
         }
@@ -353,6 +372,16 @@ function openPopup() {
     bindStEditor(o.querySelector('.wf-pop-panel'));
     document.body.appendChild(o);
     loadWI().then(renderPanel);
+}
+let bookQ = '';
+// 搜索：只把不匹配的藏起来，不重画，打字时键盘不会收起
+function filterPicks(panel) {
+    const q = bookQ.trim().toLowerCase();
+    panel.querySelectorAll('.wf-picks .wf-pick[data-book]').forEach(r => {
+        const hit = !q || String(r.dataset.book).toLowerCase().includes(q);
+        r.style.display = hit ? '' : 'none';
+        const nx = r.nextElementSibling; if (nx && nx.classList.contains('wf-ents')) nx.style.display = hit ? '' : 'none';
+    });
 }
 const entryCache = new Map();
 const peekOpen = new Set();
@@ -467,6 +496,7 @@ function stField(t) {
 function bindStEditor(panel) {
     if (panel.__wfSt) return; panel.__wfSt = true;
     panel.addEventListener('input', ev => {
+        if (ev.target.classList?.contains('wf-q')) { bookQ = ev.target.value; filterPicks(panel); return; }
         const t = ev.target.closest('[data-f]'); if (!t || t.tagName === 'SELECT') return;
         if (stField(t)) queueSave(t.dataset.book);
     });
@@ -542,7 +572,7 @@ function renderPanel() {
         const outer = [p.closest('.wf-pop-body'), p.closest('.inline-drawer-content'), document.getElementById('extensions_settings2')?.closest('.drawer-content'), document.scrollingElement].filter(Boolean);
         const saved = outer.map(x => x.scrollTop);
         const inner = [...p.querySelectorAll('.wf-picks')].map(x => x.scrollTop);
-        renderInto(p);
+        renderInto(p); filterPicks(p);
         outer.forEach((x, i) => { x.scrollTop = saved[i]; });
         p.querySelectorAll('.wf-picks').forEach((x, i) => { if (inner[i] != null) x.scrollTop = inner[i]; });
     });
@@ -562,6 +592,7 @@ function renderInto(p) {
         <div class="wf-chips">${rec && rec.books.length ? chips(rec.books) : '<span class="wf-empty">没有（全部关闭）</span>'}</div>
         ${info.own.length ? `<div class="wf-lab">角色卡自带（始终生效，不受影响）</div><div class="wf-chips">${chips(info.own)}</div>` : ''}
         <div class="wf-lab">勾选它要用的世界书（点一下就生效，以后点开它会自动切换）</div>
+        <div class="wf-find"><input type="text" class="wf-q" placeholder="搜索世界书名字" value="${esc(bookQ)}"></div>
         <div class="wf-picks">${worldNames().filter(b => !info.own.includes(b)).map(b => { const on = rec && rec.books.includes(b); return `<div class="wf-pick ${on ? 'on' : ''}" data-act="pick" data-book="${esc(b)}"><span class="wf-ck"></span><span class="wf-pn">${esc(b)}</span>${on ? entryBtn(info, rec, b) : ''}</div>${on ? entryList(info, rec, b) : ''}`; }).join('') || '<span class="wf-empty">还没有任何世界书</span>'}</div>
         ${info.own.length ? `<div class="wf-lab">角色卡自带的世界书 · 条目</div><div class="wf-picks">${info.own.map(b => `<div class="wf-pick on wf-own"><span class="wf-pn">${esc(b)}</span>${entryBtn(info, rec, b)}</div>${entryList(info, rec, b)}`).join('')}</div>` : ''}
         <div class="wf-tip">在这个角色的聊天里开/关全局世界书，也会自动只记给「${esc(info.name)}」</div>
@@ -603,13 +634,12 @@ async function init() {
         const { eventSource, eventTypes: E } = ctx();
         const on = (t, f) => { if (eventSource && t) eventSource.on(t, f); };
         on(E?.APP_READY, addSettingsPanel);
-        on(E?.CHAT_CHANGED || 'chat_id_changed', onChatChanged);
-        on(E?.WORLDINFO_SETTINGS_UPDATED, () => setTimeout(captureIfChanged, 50));
+        on(E?.CHAT_CHANGED || 'chat_id_changed', () => { onChatChanged(); setTimeout(enforce, 800); setTimeout(enforce, 2000); });
         if (E?.WORLDINFO_ENTRIES_LOADED) { hasEntryEvent = true; on(E.WORLDINFO_ENTRIES_LOADED, filterEntries); }
     } catch (e) { /* ignore */ }
     document.addEventListener('change', e => { if (e.target && e.target.id === 'world_info') setTimeout(captureIfChanged, 80); }, true);
     if (window.jQuery) window.jQuery(document).on('change', '#world_info', () => setTimeout(captureIfChanged, 80));
-    setInterval(captureIfChanged, 2500);
+    setInterval(enforce, 2000);
     let tries = 0;
     const t = setInterval(() => { addSettingsPanel(); addWandButton(); if ((document.getElementById('wf-settings') && document.getElementById('wf-wand')) || ++tries > 60) clearInterval(t); }, 1000);
     if (charInfo()) onChatChanged();
