@@ -1,9 +1,10 @@
 // 角色世界书 · SillyTavern / TauriTavern 前端扩展
 // 每个角色（群聊按群）严格拥有自己的一套全局世界书；切换角色时整套替换，不在这套里的全部关闭。
 const MODULE = 'wbfollow';
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const NAME = '角色世界书';
 const CHANGELOG = [
+    '1.7.1：自动开回世界书时，开不上的不会一直反复切换',
     '1.7.0：绑定好的世界书会一直跟着角色：每次点进这个角色自动开上，被别的东西关掉也会自己开回来，不用再绑一次',
     '只有你亲手在酒馆世界书框里改，才会改这个角色的绑定',
     '世界书列表上面加了搜索框，打名字就能找到',
@@ -190,6 +191,7 @@ let appliedKey = null;
 let seq = 0;
 async function onChatChanged() {
     const my = ++seq;
+    enforceMiss = 0;
     await loadWI();
     const s = S();
     const info = charInfo();
@@ -235,6 +237,7 @@ function captureIfChanged() {
 
 // 绑定要一直生效：被别的东西改掉就改回来；换了角色没跟上就再跟一次
 let busy = false;
+let enforceMiss = 0;
 async function enforce() {
     const s = S(); if (!s.enabled || busy || applying) return;
     const info = charInfo(); if (!info) return;
@@ -242,7 +245,10 @@ async function enforce() {
     if (Date.now() - userTouch < 3000) return;
     const rec = s.map[info.key]; if (!rec) return;
     const target = rec.books.filter(b => worldNames().includes(b));
-    if (!same(currentGlobal(), target)) await applyGlobal(target);
+    if (same(currentGlobal(), target)) { enforceMiss = 0; return; }
+    if (enforceMiss >= 2) return; // 开不上就别一直反复点，等下次换角色再试
+    enforceMiss++;
+    await applyGlobal(target);
 }
 
 /* ---------------- 设置面板 ---------------- */
